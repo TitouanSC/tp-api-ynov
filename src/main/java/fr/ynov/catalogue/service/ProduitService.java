@@ -1,61 +1,80 @@
 package fr.ynov.catalogue.service;
 
+import fr.ynov.catalogue.dto.ProduitRequest;
+import fr.ynov.catalogue.dto.ProduitResponse;
+import fr.ynov.catalogue.dto.StatistiquesResponse;
+import fr.ynov.catalogue.exception.ProduitIntrouvableException;
+import fr.ynov.catalogue.exception.ReferenceDejaUtiliseeException;
 import fr.ynov.catalogue.model.Produit;
 import fr.ynov.catalogue.repository.ProduitRepository;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
+// Logique metier seule : aucune notion HTTP (ResponseEntity, Map...) ici
 @Service
+@Transactional(readOnly = true)
 public class ProduitService {
 
-    @Autowired
-    ProduitRepository repo;
+    private final ProduitRepository repository;
 
-    public List<Produit> tous() {
-        return repo.findAll();
+    // Injection par constructeur : dependance immuable et facile a tester
+    public ProduitService(ProduitRepository repository) {
+        this.repository = repository;
     }
 
-    public Produit trouver(Long id) {
-        return repo.findById(id).get();
+    public Page<ProduitResponse> rechercher(String categorie, String motCle, Pageable pageable) {
+        return repository.rechercher(vide(categorie), vide(motCle), pageable).map(ProduitResponse::depuis);
     }
 
-    public Map<String, Object> creer(Produit p) {
-        p.setDateCreation(LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH'h'mm")));
-        repo.save(p);
-        Map<String, Object> resultat = new HashMap<>();
-        resultat.put("status", "ok");
-        resultat.put("message", "Produit cree");
-        resultat.put("data", p);
-        return resultat;
+    public ProduitResponse trouver(Long id) {
+        return ProduitResponse.depuis(charger(id));
     }
 
-    public ResponseEntity<Object> modifier(Produit p) {
-        Produit sauve = repo.save(p);
-        return ResponseEntity.ok(sauve);
-    }
-
-    public List<Produit> chercher(String categorie, String motCle) {
-        List<Produit> resultat = new ArrayList<>();
-        for (Produit p : repo.findAll()) {
-            boolean ok = true;
-            if (categorie != null && !categorie.equals(p.getCategorie())) {
-                ok = false;
-            }
-            if (motCle != null && !p.getNomProduit().toLowerCase().contains(motCle.toLowerCase())) {
-                ok = false;
-            }
-            if (ok) {
-                resultat.add(p);
-            }
+    @Transactional
+    public ProduitResponse creer(ProduitRequest demande) {
+        if (repository.existsByReference(demande.reference())) {
+            throw new ReferenceDejaUtiliseeException(demande.reference());
         }
-        return resultat;
+        Produit produit = new Produit(demande.nom(), demande.reference(), demande.prixUnitaire(), demande.prixAchat(),
+                demande.stock(), demande.categorie(), demande.statut());
+        return ProduitResponse.depuis(repository.saveAndFlush(produit));
+    }
+
+    @Transactional
+    public ProduitResponse modifier(Long id, ProduitRequest demande) {
+        Produit produit = charger(id);
+        if (repository.existsByReferenceAndIdNot(demande.reference(), id)) {
+            throw new ReferenceDejaUtiliseeException(demande.reference());
+        }
+        produit.modifier(demande.nom(), demande.reference(), demande.prixUnitaire(), demande.prixAchat(),
+                demande.stock(), demande.categorie(), demande.statut());
+        return ProduitResponse.depuis(repository.saveAndFlush(produit));
+    }
+
+    @Transactional
+    public void supprimer(Long id) {
+        repository.delete(charger(id));
+    }
+
+    @Transactional
+    public ProduitResponse sortirDuStock(Long id, int quantite) {
+        Produit produit = repository.findByIdPourMiseAJour(id).orElseThrow(() -> new ProduitIntrouvableException(id));
+        produit.retirerDuStock(quantite);
+        return ProduitResponse.depuis(produit);
+    }
+
+    public StatistiquesResponse statistiques() {
+        return new StatistiquesResponse(repository.count(), repository.valeurStockAuPrixAchat());
+    }
+
+    private Produit charger(Long id) {
+        return repository.findById(id).orElseThrow(() -> new ProduitIntrouvableException(id));
+    }
+
+    // Un filtre vide ("") est traite comme absent
+    private static String vide(String valeur) {
+        return valeur == null || valeur.isBlank() ? null : valeur.trim();
     }
 }

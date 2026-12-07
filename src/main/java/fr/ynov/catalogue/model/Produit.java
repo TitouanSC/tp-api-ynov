@@ -1,9 +1,18 @@
 package fr.ynov.catalogue.model;
 
+import fr.ynov.catalogue.exception.StockInsuffisantException;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Version;
+import org.hibernate.annotations.CreationTimestamp;
+
+import java.math.BigDecimal;
+import java.time.Instant;
 
 @Entity
 public class Produit {
@@ -12,99 +21,118 @@ public class Produit {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    private String nomProduit;
-    private String reference;
-    private double prix_unitaire;
-    private double prixAchat;
-    private int stock;
-    private String categorie;
-    private String dateCreation;
-    private int statutCode; // 1 = en vente, 2 = epuise, 3 = retire du catalogue
+    @Version // Verrouillage optimiste : evite d'ecraser une modification concurrente
+    private Long version;
 
-    public Produit() {
+    @Column(nullable = false)
+    private String nom;
+
+    @Column(nullable = false, unique = true) // Une reference identifie un seul produit
+    private String reference;
+
+    @Column(nullable = false, precision = 10, scale = 2) // BigDecimal : pas d'erreur d'arrondi sur l'argent
+    private BigDecimal prixUnitaire;
+
+    @Column(nullable = false, precision = 10, scale = 2)
+    private BigDecimal prixAchat;
+
+    @Column(nullable = false)
+    private int stock;
+
+    @Column(nullable = false)
+    private String categorie;
+
+    @CreationTimestamp // Date fixee par le serveur, jamais par le client
+    @Column(nullable = false, updatable = false)
+    private Instant dateCreation;
+
+    @Enumerated(EnumType.STRING) // Stocke "EN_VENTE" plutot qu'un ordinal fragile
+    @Column(nullable = false)
+    private StatutProduit statut;
+
+    protected Produit() {
+        // Constructeur requis par JPA
     }
 
-    public Produit(String nomProduit, String reference, double prix_unitaire, double prixAchat, int stock,
-                   String categorie, String dateCreation, int statutCode) {
-        this.nomProduit = nomProduit;
+    public Produit(String nom, String reference, BigDecimal prixUnitaire, BigDecimal prixAchat, int stock,
+                   String categorie, StatutProduit statut) {
+        this.nom = nom;
         this.reference = reference;
-        this.prix_unitaire = prix_unitaire;
+        this.prixUnitaire = prixUnitaire;
         this.prixAchat = prixAchat;
         this.stock = stock;
         this.categorie = categorie;
-        this.dateCreation = dateCreation;
-        this.statutCode = statutCode;
+        this.statut = statut;
+        synchroniserStatut();
+    }
+
+    // Met a jour les champs modifiables en une seule operation coherente
+    public void modifier(String nom, String reference, BigDecimal prixUnitaire, BigDecimal prixAchat, int stock,
+                         String categorie, StatutProduit statut) {
+        this.nom = nom;
+        this.reference = reference;
+        this.prixUnitaire = prixUnitaire;
+        this.prixAchat = prixAchat;
+        this.stock = stock;
+        this.categorie = categorie;
+        this.statut = statut;
+        synchroniserStatut();
+    }
+
+    // Regle metier du stock : jamais negatif, le statut suit la quantite restante
+    public void retirerDuStock(int quantite) {
+        if (quantite > stock) {
+            throw new StockInsuffisantException(quantite, stock);
+        }
+        this.stock -= quantite;
+        synchroniserStatut();
+    }
+
+    // Un produit sans stock est epuise, sauf s'il a ete retire du catalogue
+    private void synchroniserStatut() {
+        if (statut == StatutProduit.RETIRE) {
+            return;
+        }
+        statut = stock == 0 ? StatutProduit.EPUISE : StatutProduit.EN_VENTE;
     }
 
     public Long getId() {
         return id;
     }
 
-    public void setId(Long id) {
-        this.id = id;
+    public Long getVersion() {
+        return version;
     }
 
-    public String getNomProduit() {
-        return nomProduit;
-    }
-
-    public void setNomProduit(String nomProduit) {
-        this.nomProduit = nomProduit;
+    public String getNom() {
+        return nom;
     }
 
     public String getReference() {
         return reference;
     }
 
-    public void setReference(String reference) {
-        this.reference = reference;
+    public BigDecimal getPrixUnitaire() {
+        return prixUnitaire;
     }
 
-    public double getPrix_unitaire() {
-        return prix_unitaire;
-    }
-
-    public void setPrix_unitaire(double prix_unitaire) {
-        this.prix_unitaire = prix_unitaire;
-    }
-
-    public double getPrixAchat() {
+    public BigDecimal getPrixAchat() {
         return prixAchat;
-    }
-
-    public void setPrixAchat(double prixAchat) {
-        this.prixAchat = prixAchat;
     }
 
     public int getStock() {
         return stock;
     }
 
-    public void setStock(int stock) {
-        this.stock = stock;
-    }
-
     public String getCategorie() {
         return categorie;
     }
 
-    public void setCategorie(String categorie) {
-        this.categorie = categorie;
-    }
-
-    public String getDateCreation() {
+    public Instant getDateCreation() {
         return dateCreation;
     }
 
-    public void setDateCreation(String dateCreation) {
-        this.dateCreation = dateCreation;
-    }
-
-    public int getStatutCode() {
-        return statutCode;
-    }
-
-    public void setStatutCode(int statutCode) {
-        this.statutCode = statutCode;
+    public StatutProduit getStatut() {
+        return statut;
     }
 }
